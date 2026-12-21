@@ -1,0 +1,44 @@
+# .github/workflows/mirror-to-tangled.yml
+# Copies the default branch and all tags to Tangled after every push.
+# Does nothing until the repo has the TANGLED_KEY secret and TANGLED_REPO variable.
+name: Mirror to Tangled
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tangled-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.ref_name == github.event.repository.default_branch || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push to Tangled
+        env:
+          TANGLED_KEY: ${{ secrets.TANGLED_KEY }}
+          TANGLED_REPO: ${{ vars.TANGLED_REPO }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$TANGLED_KEY" ] || [ -z "$TANGLED_REPO" ]; then
+            echo "::notice::Tangled mirror not set up for this repo yet, skipping."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$TANGLED_KEY" > ~/.ssh/tangled
+          chmod 600 ~/.ssh/tangled
+          ssh-keyscan -t ed25519 tangled.org >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes"
+          REMOTE="git@tangled.org:${TANGLED_REPO}"
+          git fetch --tags --force origin
+          git push --force "$REMOTE" "refs/remotes/origin/${DEFAULT_BRANCH}:refs/heads/${DEFAULT_BRANCH}"
+          git push --force "$REMOTE" --tags
